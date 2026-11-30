@@ -2550,13 +2550,26 @@ function simulateGrid(path, prm, hi, lo, valPrice, seedQty){
   if(!(base0>0) || !(qty>0)) return {realized:0, overall:0, gridRet:0, peak:0, totalAssets:init||0, totalProfit:0, unrealized:0, vGrid:0, buys:0, sells:0, holdRet:0, finalP:(path&&path.length)?path[path.length-1]:0};
   const upper= base0*Math.pow(1+sp, upN);      // 静态上轨（突破后暂停卖出）
   const lower = base0*Math.pow(1-sp, downN);   // 静态下轨（跌破后暂停买入）
-  let anchor=base0, cash=init, pos=0, realized=0, peak=0, buys=0, sells=0;
+  /* 锚自适应对齐（2026-11-30）：模拟是「在样本起点按此方案部署」的重放，锚应落在
+     样本首价所在（离其最近）的网格层并钳制在价格带内，而非固定 basePrice。
+     否则样本起点已在基准价下方时（如首收 < 第一条买入线且全程未回上线），
+     「先站上线、再跌破才买」的判定永不满足 → 0 成交，误标「样本内未触发」。
+     底仓播种价跟随同一层（期初建仓语义一致）。基准价本身仍是网格几何中心，
+     不改 computeBacktest（实绩）与 pricePath 存档的任何口径。 */
+  let anchor=base0, seedP=base0;
+  if(path && path.length && sp>0 && path[0]>0){
+    let k0=Math.round(Math.log(path[0]/base0)/Math.log(1+sp));   // 带符号格数：负=基准下方
+    if(k0<-downN) k0=-downN; else if(k0>upN) k0=upN;
+    anchor=base0*Math.pow(1+sp,k0);
+    seedP=anchor;
+  }
+  let cash=init, pos=0, realized=0, peak=0, buys=0, sells=0;
   const lots=[];   // 买入批次 {qty, cost(含费), fee(尚未计入的买入费)}：LIFO 配对（与①持仓成本口径一致）
-  /* 期初预建底仓（seedQty>0 时）：仅用于"待建仓标的"的收益预测——按现价基准一次性虚拟建底仓，
+  /* 期初预建底仓（seedQty>0 时）：仅用于"待建仓标的"的收益预测——按期初锚层一次性虚拟建底仓，
      之后网格仍只买卖配对浮仓（底仓不参与卖出配对），使预测收益不为 0、也更接近"按推荐方案部署"的实况 */
   if(seedQty>0){
-    const sFee=Math.max(seedQty*base0*feeRate, minFee);
-    if(cash > seedQty*base0 + sFee){ cash -= seedQty*base0 + sFee; pos = seedQty; lots.push({qty:seedQty, cost:seedQty*base0+sFee, fee:sFee}); }
+    const sFee=Math.max(seedQty*seedP*feeRate, minFee);
+    if(cash > seedQty*seedP + sFee){ cash -= seedQty*seedP + sFee; pos = seedQty; lots.push({qty:seedQty, cost:seedQty*seedP+sFee, fee:sFee}); }
   }
   for(let k=1;k<path.length;k++){
     const prev=path[k-1], b=path[k];
