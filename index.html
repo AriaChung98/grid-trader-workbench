@@ -573,10 +573,18 @@ tbody tr:hover{background:#FBFAF7}
 .recs .r .v{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:4px}
 .recs .r.rec{border:1px solid var(--bandline);background:var(--band)}
 
-.kwrap{background:var(--surface);border:1px solid var(--line);border-radius:3px;padding:10px;width:100%;max-width:100%;margin:0 auto;overflow:hidden}
-/* 长窗口可拖曳图表：超过近 2 个月窗口时启用横向滚动 */
-.kwrap-x{overflow-x:auto;overflow-y:hidden;cursor:grab;-webkit-overflow-scrolling:touch}
-.kwrap-x.dragging{cursor:grabbing}
+.kwrap{background:var(--surface);border:1px solid var(--line);border-radius:3px;padding:10px;width:100%;max-width:100%;margin:0 auto;overflow:hidden;position:relative}
+/* 长窗口可拖曳图表：外层 .kwrap 保持固定边框，内层 .kwrap-x 横向滚动（内容不顶边框） */
+.kwrap-x{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}
+.kwrap-pan{cursor:grab;user-select:none;-webkit-user-select:none}
+.kwrap-pan.dragging{cursor:grabbing}
+.kwrap-x::-webkit-scrollbar{height:8px}
+.kwrap-x::-webkit-scrollbar-thumb{background:#D8D4CB;border-radius:4px}
+.kwrap-x::-webkit-scrollbar-track{background:transparent}
+/* 悬停/点按浮层：单实例 HTML 提示，跟随鼠标（替代原逐列 SVG 提示，消除跨列闪烁与遮挡） */
+.khtip{position:absolute;z-index:30;pointer-events:none;background:#FFFFFF;border:1px solid rgba(27,26,23,.32);border-radius:5px;padding:7px 10px;font-size:12px;line-height:1.5;box-shadow:0 2px 8px rgba(0,0,0,.10);white-space:nowrap}
+.khtip .kh-d{color:#79766E}
+.khtip .kh-m{color:#79766E}
 .k-panhint{cursor:pointer;color:var(--ink);font-weight:600}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:3px;overflow:hidden;margin-top:14px}
 .stats>div{background:var(--surface);padding:12px 14px}
@@ -662,10 +670,7 @@ tbody tr:hover{background:#FBFAF7}
 .diag-main{min-width:0}
 .diag-side{display:flex;flex-direction:column;gap:14px}
 /* K线买卖点位 tooltip：桌面 hover / 手机点击显示当日买/卖价格，移开即消失 */
-.tk-col .tk-tip{opacity:0;transition:opacity .1s ease;pointer-events:none}
-.tk-col:hover .tk-tip{opacity:1}
-.tk-col.active .tk-tip{opacity:1}
-.tk-hit{fill:transparent;pointer-events:all;cursor:pointer;outline:none}
+/* （旧版逐列 SVG 提示样式已移除，改用 .khtip 单实例浮层，见 .kwrap 样式区） */
 .dgroup{border:1px solid var(--line);border-radius:3px;background:var(--surface);padding:13px 15px}
 .dg-ttl{font-size:11px;letter-spacing:.05em;color:var(--muted);margin-bottom:9px;text-transform:uppercase}
 .dg-row{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;font-variant-numeric:tabular-nums;padding:3px 0}
@@ -6218,26 +6223,6 @@ function renderKChart(kline, cond, trades){
   }
   const step=Math.max(1, Math.ceil(kline.length/(pannable? Math.max(5,Math.floor(W/130)) : 7)));
   for(let i=0;i<kline.length;i+=step){ const d=kline[i].date.slice(5); s+=`<text x="${x(i)}" y="${H-7}" font-size="11" fill="#79766E" text-anchor="middle">${d}</text>`; }
-  // 买卖点位 tooltip：桌面 hover / 手机点击显示当日买/卖价格，移开即消失（按日期聚合，同一天多笔合并显示）
-  if(trades&&trades.length){
-    const idxOf=date=>{ let best=-1; for(let i=0;i<kline.length;i++){ if(kline[i].date<=date) best=i; } return best; };
-    const groups={}; trades.forEach(t=>{ if(!groups[t.date]) groups[t.date]=[]; groups[t.date].push(t); });
-    const W2=W-padR;
-    Object.keys(groups).forEach(date=>{
-      const i=idxOf(date); if(i<0) return;
-      const cx=x(i), list=groups[date], k=kline[i];
-      const lines=[{txt:date,muted:true}];
-      list.forEach(t=>{ lines.push({txt:(t.type==='卖出'?'卖出':'买入')+' ¥'+fmt(t.trigger,3)+(t.qty?(' · '+t.qty+'股'):''), col:(t.type==='卖出'?'#B23A2E':'#2E7D5B')}); });
-      if(k&&k.close!=null) lines.push({txt:'收盘 ¥'+fmt(k.close,3), muted:true});
-      const tw=160, lh=17, th=lines.length*lh+12;
-      let bx=Math.min(Math.max(padL+2, cx-tw/2), W2-tw-2); const by=padT+6;
-      let g=`<g class="tk-col"><rect class="tk-hit" x="${cx-xw/2}" y="${padT}" width="${Math.max(2,xw)}" height="${H-padT-padB}" tabindex="0" onclick="tkPick(this)"></rect>`;
-      g+=`<g class="tk-tip"><rect x="${bx}" y="${by}" width="${tw}" height="${th}" rx="5" fill="#FFFFFF" fill-opacity="0.98" stroke="#1B1A17" stroke-opacity="0.32" stroke-width="1"/>`;
-      lines.forEach((ln,li)=>{ const ty=by+16+li*lh; const fill=ln.col||(ln.muted?'#79766E':'#1B1A17'); const fw=ln.muted?'400':'700'; g+=`<text x="${bx+11}" y="${ty}" font-size="12" fill="${fill}" font-weight="${fw}">${ln.txt}</text>`; });
-      g+=`</g></g>`;
-      s+=g;
-    });
-  }
   s+=`</svg>`;
   let legend=`<div class="legend" style="margin-top:10px;flex-direction:row;flex-wrap:wrap;gap:14px;font-size:12px">`;
   if(pannable) legend+=`<span class="k-panhint" onclick="kchartSnapLatest()">← 左右拖动查看更早的行情 · 点此回到最新 →</span>`;
@@ -6248,18 +6233,63 @@ function renderKChart(kline, cond, trades){
     legend+=`<span style="font-weight:600"><span class="dot" style="background:#B23A2E"></span>下次卖出触发 ¥${sellNext.toFixed(3)}</span>`;
   }
   legend+=`<span style="color:var(--muted)"><b style="color:#2E7D5B">B</b> 买入 / <b style="color:#B23A2E">S</b> 卖出（徽章位于买卖价位上）</span></div>`;
-  return `<div class="kwrap${pannable?" kwrap-x":""}">${s}${legend}</div>`;
-}
-// K线买卖点位：手机点击某列切换显示当日买/卖价格，点击图表外自动收起
-var _tkDocBound=false;
-function tkPick(el){
-  if(window._kPanMoved){ window._kPanMoved=false; return; }   // 鼠标拖曳平移后抑制误触点击
-  const col=el.closest('.tk-col'); const was=col&&col.classList.contains('active');
-  document.querySelectorAll('.tk-col.active').forEach(c=>c.classList.remove('active'));
-  if(col&&!was) col.classList.add('active');
-  if(!_tkDocBound){ _tkDocBound=true;
-    document.addEventListener('click', function(e){ if(!e.target.closest || !e.target.closest('.tk-col')) document.querySelectorAll('.tk-col.active').forEach(c=>c.classList.remove('active')); });
+  /* 悬停/点按提示：不再画逐列 SVG 提示（跨列闪烁、白框压徽章）。
+     这里只注入数据，浮层由 _kHoverShow 统一以单个 HTML div 呈现（跟随鼠标、稳定不消失）。 */
+  {
+    const groups={};
+    if(trades&&trades.length) trades.forEach(t=>{ if(t&&t.date){ (groups[t.date]=groups[t.date]||[]).push(t); } });
+    _kHover={kline, groups, xw, padL, W, pannable};
   }
+  /* 外层 .kwrap 保持固定边框（滚动时左右始终有边界），内层 .kwrap-x 横向滚动；图例在滚动区之外不随拖动移走 */
+  return `<div class="kwrap"><div class="kwrap-x${pannable?" kwrap-pan":""}">${s}</div>${legend}</div>`;
+}
+/* K线悬停/点按提示（单实例 HTML 浮层）：鼠标悬停任意 K 线即显示该日日期+买卖+收盘，跟随鼠标、
+   移出图表即收起；手机点按同样生效（点空白处收起）。替代原逐列 SVG 提示——
+   旧方案只有成交日才有 16px 感应条，鼠标跨列时提示频繁出现/消失，且白框会压住 B/S 徽章。 */
+let _kHover=null, _kHoverTip=null, _kHoverBound=false, _kPanDrag=false;
+function _kHoverHide(){ if(_kHoverTip){ _kHoverTip.remove(); _kHoverTip=null; } }
+function _kHoverShow(svg, clientX, clientY){
+  const Hv=_kHover; if(!Hv || !Hv.kline || !Hv.kline.length) return;
+  const rect=svg.getBoundingClientRect();
+  if(!rect.width) return;
+  const scale=rect.width/Hv.W;
+  const chartX=(clientX-rect.left)/scale;
+  let idx=Math.floor((chartX-Hv.padL)/Hv.xw);
+  if(idx<0) idx=0; else if(idx>Hv.kline.length-1) idx=Hv.kline.length-1;
+  const b=Hv.kline[idx]; if(!b) return;
+  const wrap=svg.closest(".kwrap"); if(!wrap) return;
+  _kHoverHide();
+  const tip=document.createElement("div"); tip.className="khtip";
+  let html='<div class="kh-d">'+b.date+'</div>';
+  (Hv.groups[b.date]||[]).forEach(t=>{
+    const col=(t.type==="卖出")?"#B23A2E":"#2E7D5B";
+    html+='<div style="color:'+col+';font-weight:700">'+(t.type==="卖出"?"卖出":"买入")+' ¥'+fmt(t.trigger,3)+(t.qty?(" · "+t.qty+"股"):"")+'</div>';
+  });
+  if(b.close!=null) html+='<div class="kh-m">收盘 ¥'+fmt(b.close,3)+'</div>';
+  tip.innerHTML=html;
+  wrap.appendChild(tip);
+  const wr=wrap.getBoundingClientRect();
+  const tw=tip.offsetWidth, th=tip.offsetHeight;
+  let left=clientX-wr.left-tw/2;
+  left=Math.max(4, Math.min(left, wr.width-tw-4));
+  let top=clientY-wr.top-th-12;
+  if(top<2) top=clientY-wr.top+16;
+  tip.style.left=left+"px"; tip.style.top=top+"px";
+  _kHoverTip=tip;
+}
+function _kHoverBind(){
+  if(_kHoverBound) return; _kHoverBound=true;
+  document.addEventListener("mousemove", function(e){
+    const svg=e.target && e.target.closest && e.target.closest(".kwrap svg");
+    if(svg && !window._kPanMoved && !_kPanDrag) _kHoverShow(svg, e.clientX, e.clientY);
+    else _kHoverHide();
+  });
+  document.addEventListener("click", function(e){
+    const svg=e.target && e.target.closest && e.target.closest(".kwrap svg");
+    if(svg && !window._kPanMoved && !_kPanDrag) _kHoverShow(svg, e.clientX, e.clientY);
+    else _kHoverHide();
+  });
+  document.addEventListener("scroll", _kHoverHide, true);
 }
 
 /* ============ 行情诊断 · 长窗口（可拖曳回看更早的 B/S 记录） ============ */
@@ -6319,11 +6349,15 @@ function ensureLongKline(g){
 }
 function bindKChart(g){
   ensureLongKline(g);
+  _kHoverBind();
   const wrap=document.querySelector(".kwrap-x");
   if(!wrap) return;
   const saved=_kScroll[g.id];
   wrap.scrollLeft=(saved!=null)? Math.min(saved, Math.max(0, wrap.scrollWidth-wrap.clientWidth)) : wrap.scrollWidth;   // 默认停在最新
-  wrap.addEventListener("scroll", ()=>{ _kScroll[g.id]=wrap.scrollLeft; }, {passive:true});
+  wrap.addEventListener("scroll", ()=>{ _kScroll[g.id]=wrap.scrollLeft; _kHoverHide(); }, {passive:true});
+  /* 拖曳防误选：禁文字选择与原生拖拽 */
+  wrap.addEventListener("selectstart", e=>e.preventDefault());
+  wrap.addEventListener("dragstart", e=>e.preventDefault());
   let down=null;
   wrap.addEventListener("pointerdown", e=>{
     window._kPanMoved=false;
@@ -6334,15 +6368,17 @@ function bindKChart(g){
     if(!down) return;
     const dx=e.clientX-down.x;
     if(Math.abs(dx)>5) down.moved=true;
-    if(down.moved){ wrap.classList.add("dragging"); wrap.scrollLeft=down.sl-dx; }
+    if(down.moved){ wrap.classList.add("dragging"); _kPanDrag=true; wrap.scrollLeft=down.sl-dx; }
   });
   const up=()=>{
     if(down && down.moved){ window._kPanMoved=true; }     // 拖曳结束后抑制随后的误触点击
-    down=null; wrap.classList.remove("dragging");
+    down=null; _kPanDrag=false; wrap.classList.remove("dragging");
   };
   wrap.addEventListener("pointerup", up);
   wrap.addEventListener("pointercancel", up);
-  wrap.addEventListener("pointerleave", ()=>{ down=null; wrap.classList.remove("dragging"); });
+  wrap.addEventListener("pointerleave", ()=>{ down=null; _kPanDrag=false; wrap.classList.remove("dragging"); });
+  /* 拖曳后的合成 click（目标不是感应列）在冒泡阶段清掉标志，避免吞掉下一次真正的点按 */
+  wrap.addEventListener("click", function(){ if(window._kPanMoved) window._kPanMoved=false; });
 }
 function kchartSnapLatest(){
   const w=document.querySelector(".kwrap-x"); if(!w) return;
