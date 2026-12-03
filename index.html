@@ -574,6 +574,10 @@ tbody tr:hover{background:#FBFAF7}
 .recs .r.rec{border:1px solid var(--bandline);background:var(--band)}
 
 .kwrap{background:var(--surface);border:1px solid var(--line);border-radius:3px;padding:10px;width:100%;max-width:100%;margin:0 auto;overflow:hidden}
+/* 长窗口可拖曳图表：超过近 2 个月窗口时启用横向滚动 */
+.kwrap-x{overflow-x:auto;overflow-y:hidden;cursor:grab;-webkit-overflow-scrolling:touch}
+.kwrap-x.dragging{cursor:grabbing}
+.k-panhint{cursor:pointer;color:var(--ink);font-weight:600}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:3px;overflow:hidden;margin-top:14px}
 .stats>div{background:var(--surface);padding:12px 14px}
 .stats .k{font-size:11px;color:var(--muted)}
@@ -5654,14 +5658,9 @@ function renderDetail(g){
   else { vc = buildVolCloses(vSeries, g.cond.params.currentPrice); }
   if(vc) vol = volFromCloses(vc);
 
-  // 图表：停止网格时截断到停止日，并以冻结价作为“当前价”线
-  let klineForChart = m ? m.kline : null;
-  let condForChart = isConfigured(g) ? g.cond.params : null;   // 建仓阶段不叠加网格线
-  if(isStopped(g)){
-    klineForChart = truncateSeries(klineForChart, g.stop.date);
-    condForChart = Object.assign({}, g.cond.params, {currentPrice: sm.cur});
-  }
-  const chart = klineForChart ? renderKChart(klineForChart, condForChart, g.trades) : `<div class="empty">点击右侧「获取实时行情」拉取日K</div>`;
+  // 图表：长窗口优先（记录超 2 个月时可拖曳回看最早买卖点）；停止网格截断到停止日，并以冻结价作为“当前价”线
+  const csChart = chartSourceOf(g, sm.cur);
+  const chart = csChart.kl ? `<div id="kchartBox">${renderKChart(csChart.kl, csChart.cond, g.trades)}</div>` : `<div class="empty">点击右侧「获取实时行情」拉取日K</div>`;
   const fetchedNote = m ? `行情来源：${m.source==="tencent"?"腾讯自选股实时":"内置示例"} · ${m.fetchedAt? "更新于 "+m.fetchedAt : ""}` : "";
   const lows = deriveLows(g);
   const diagBlock = m ? `<div class="diag">
@@ -6054,6 +6053,7 @@ function bindDetail(g){
     if(!g._fetching) refreshMarket(g.id, true);
   }
   if(g._editing) updateEditCompare(g);
+  bindKChart(g);   // 行情诊断图：恢复拖曳位置 + 补拉长窗口日K（记录超 2 个月时）
 }
 function bindNewGrid(){
   if(state.creating.step==="input"){
@@ -6143,7 +6143,10 @@ function renderKChart(kline, cond, trades){
   // 下次触发：固定网格线（锚定初始基准价），取现价下方最近买入线 / 上方最近卖出线
   let buyNext=null, sellNext=null;
   if(cond){ const r=nextTriggerLines(cond, trades, curPrice); buyNext=r.buyNext; sellNext=r.sellNext; }
-  const W = Math.max(340, kline.length*16+54), H=300, padL=10, padR=54, padT=16, padB=24;
+  /* 横向拖曳模式：K 线超过近 2 个月窗口（>44 根）时启用——固定 16px/根、容器横向滚动；
+     窗口以内保持原有的自适应宽度（viewBox 缩放）。y 轴仍只纳入图上实际绘制内容（全部 K 线+现价+下次触发价）。 */
+  const pannable = kline.length>44;
+  const W = pannable ? (64 + kline.length*16) : Math.max(340, kline.length*16+54), H=300, padL=10, padR=54, padT=16, padB=24;
   let all=[...kline.map(x=>x.high!=null?x.high:x.close), ...kline.map(x=>x.low!=null?x.low:x.close)];
   if(curPrice) all.push(curPrice);
   /* 注意：不要把整条网格价格带（upper/lower 及各档价位）纳入 y 轴范围——
@@ -6157,7 +6160,7 @@ function renderKChart(kline, cond, trades){
   const y=v=> padT + (hi-v)/(hi-lo)*(H-padT-padB);
   const xw=(W-padL-padR)/kline.length;
   const x=i=> padL + i*xw + xw/2;
-  let s=`<svg viewBox="0 0 ${W} ${H}" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" style="display:block;width:100%;height:auto">`;
+  let s=`<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="display:block;${pannable? `width:${W}px;min-width:${W}px;height:auto` : "width:100%;height:auto"}">`;
   for(let g=0;g<=4;g++){ const v=lo+(hi-lo)*g/4; const yy=y(v);
     s+=`<line x1="${padL}" y1="${yy}" x2="${W-padR}" y2="${yy}" stroke="#EDE9E0" stroke-width="1"/>`;
     s+=`<text x="${W-padR+5}" y="${yy+4}" font-size="11" fill="#79766E">${v.toFixed(3)}</text>`;
@@ -6213,7 +6216,7 @@ function renderKChart(kline, cond, trades){
       s+=`<text x="${cx}" y="${cy+4.5}" font-size="12" font-weight="800" text-anchor="middle" fill="#FFFFFF">${isSell?'S':'B'}</text>`;
     });
   }
-  const step=Math.ceil(kline.length/7);
+  const step=Math.max(1, Math.ceil(kline.length/(pannable? Math.max(5,Math.floor(W/130)) : 7)));
   for(let i=0;i<kline.length;i+=step){ const d=kline[i].date.slice(5); s+=`<text x="${x(i)}" y="${H-7}" font-size="11" fill="#79766E" text-anchor="middle">${d}</text>`; }
   // 买卖点位 tooltip：桌面 hover / 手机点击显示当日买/卖价格，移开即消失（按日期聚合，同一天多笔合并显示）
   if(trades&&trades.length){
@@ -6237,6 +6240,7 @@ function renderKChart(kline, cond, trades){
   }
   s+=`</svg>`;
   let legend=`<div class="legend" style="margin-top:10px;flex-direction:row;flex-wrap:wrap;gap:14px;font-size:12px">`;
+  if(pannable) legend+=`<span class="k-panhint" onclick="kchartSnapLatest()">← 左右拖动查看更早的行情 · 点此回到最新 →</span>`;
   legend+=`<span><span class="dot" style="background:#B23A2E"></span>卖出线/卖出点</span>`;
   legend+=`<span><span class="dot" style="background:#2E7D5B"></span>买入线/买入点</span>`;
   if(buyNext!=null){
@@ -6244,17 +6248,107 @@ function renderKChart(kline, cond, trades){
     legend+=`<span style="font-weight:600"><span class="dot" style="background:#B23A2E"></span>下次卖出触发 ¥${sellNext.toFixed(3)}</span>`;
   }
   legend+=`<span style="color:var(--muted)"><b style="color:#2E7D5B">B</b> 买入 / <b style="color:#B23A2E">S</b> 卖出（徽章位于买卖价位上）</span></div>`;
-  return `<div class="kwrap">${s}${legend}</div>`;
+  return `<div class="kwrap${pannable?" kwrap-x":""}">${s}${legend}</div>`;
 }
 // K线买卖点位：手机点击某列切换显示当日买/卖价格，点击图表外自动收起
 var _tkDocBound=false;
 function tkPick(el){
+  if(window._kPanMoved){ window._kPanMoved=false; return; }   // 鼠标拖曳平移后抑制误触点击
   const col=el.closest('.tk-col'); const was=col&&col.classList.contains('active');
   document.querySelectorAll('.tk-col.active').forEach(c=>c.classList.remove('active'));
   if(col&&!was) col.classList.add('active');
   if(!_tkDocBound){ _tkDocBound=true;
     document.addEventListener('click', function(e){ if(!e.target.closest || !e.target.closest('.tk-col')) document.querySelectorAll('.tk-col.active').forEach(c=>c.classList.remove('active')); });
   }
+}
+
+/* ============ 行情诊断 · 长窗口（可拖曳回看更早的 B/S 记录） ============ */
+/* 图表默认窗口只存近 ~2 个月（m.kline），网格运行久了更早的买卖点会被截掉。
+   此处按「最早记录时间」（创建日 / 条件单开始日 / 最早成交日，取最早者 − 15 天缓冲）
+   动态补拉长窗口日K（东方财富前复权，与 m.kline 同源同口径），内存缓存、不写入存档/云端。
+   记录不足 2 个月时不补拉（现有窗口已覆盖）。数据源上限 400 天，更早的成交仍无法展示。 */
+const _klineLong={};      // gid -> {day, beg, bars, busy}
+const _kScroll={};        // gid -> 图表横向滚动位置（自动刷新重渲染后恢复，不重置用户拖到的位置）
+function klineHorizonStart(g){
+  const cand=[String(g.createdAt||"").slice(0,10), (g.cond&&g.cond.params&&g.cond.params.startDate)||""];
+  (g.trades||[]).forEach(t=>{ if(t&&t.date) cand.push(String(t.date).slice(0,10)); });
+  let first=null;
+  cand.forEach(d=>{ if(/^\d{4}-\d{2}-\d{2}$/.test(d) && (!first||d<first)) first=d; });
+  if(!first) return null;
+  const d=new Date(first+"T00:00:00"); d.setDate(d.getDate()-15);   // 最早记录前留 15 天缓冲
+  const z=k=>String(k).padStart(2,"0");
+  const iso=d.getFullYear()+"-"+z(d.getMonth()+1)+"-"+z(d.getDate());
+  const min=daysAgoISO(63), max=daysAgoISO(400);
+  if(iso<max) return max;               // 最早记录在数据源上限之前 → 拉到上限为止
+  return iso<min? iso : min;            // 记录不足 2 个月 → 至少覆盖近 2 个月
+}
+function klineLongFor(g){
+  const cc=_klineLong[g.id]; return (cc && cc.bars && cc.bars.length>1)? cc.bars : null;
+}
+function chartSourceOf(g, smCur){
+  /* 详情页图表数据源：长窗口优先（可拖曳回看）；停止网格截断到停止日并以冻结价为当前价 */
+  let kl=(g.market&&g.market.kline)||null;
+  const longK=klineLongFor(g);
+  if(longK && (!kl || longK.length>kl.length)) kl=longK;
+  let cond=isConfigured(g)? g.cond.params : null;   // 建仓阶段不叠加网格线
+  if(isStopped(g) && kl){ kl=truncateSeries(kl, g.stop.date); cond=Object.assign({}, g.cond.params, {currentPrice: smCur}); }
+  return {kl, cond};
+}
+function rerenderKChartBox(g){
+  if(state.activeId!==g.id) return;
+  const box=document.getElementById("kchartBox"); if(!box) return;
+  const cs=chartSourceOf(g, computeBacktest(g).summary.cur);
+  if(!cs.kl) return;
+  box.innerHTML=renderKChart(cs.kl, cs.cond, g.trades);
+  bindKChart(g);
+}
+function ensureLongKline(g){
+  if(!(g && g.meta && g.meta.code)) return;
+  const beg=klineHorizonStart(g); if(!beg) return;
+  if(beg>=daysAgoISO(63)) return;       // 记录不足 2 个月，现有窗口已覆盖
+  const today=todayISO();
+  const slot=_klineLong[g.id];
+  if(slot && slot.day===today && slot.beg===beg && slot.bars && slot.bars.length) return;
+  if(slot && slot.busy) return;
+  const s=slot||(_klineLong[g.id]={});
+  s.busy=true;
+  fetchEMKline(g.meta.code, beg, today)
+    .then(bars=>{
+      if(bars && bars.length>1){ s.bars=bars; s.beg=beg; s.day=today; rerenderKChartBox(g); }
+    }).catch(()=>{}).then(()=>{ s.busy=false; });
+}
+function bindKChart(g){
+  ensureLongKline(g);
+  const wrap=document.querySelector(".kwrap-x");
+  if(!wrap) return;
+  const saved=_kScroll[g.id];
+  wrap.scrollLeft=(saved!=null)? Math.min(saved, Math.max(0, wrap.scrollWidth-wrap.clientWidth)) : wrap.scrollWidth;   // 默认停在最新
+  wrap.addEventListener("scroll", ()=>{ _kScroll[g.id]=wrap.scrollLeft; }, {passive:true});
+  let down=null;
+  wrap.addEventListener("pointerdown", e=>{
+    window._kPanMoved=false;
+    if(e.pointerType!=="mouse" || e.button!==0) return;   // 触摸端走原生惯性滚动
+    down={x:e.clientX, sl:wrap.scrollLeft, moved:false};
+  });
+  wrap.addEventListener("pointermove", e=>{
+    if(!down) return;
+    const dx=e.clientX-down.x;
+    if(Math.abs(dx)>5) down.moved=true;
+    if(down.moved){ wrap.classList.add("dragging"); wrap.scrollLeft=down.sl-dx; }
+  });
+  const up=()=>{
+    if(down && down.moved){ window._kPanMoved=true; }     // 拖曳结束后抑制随后的误触点击
+    down=null; wrap.classList.remove("dragging");
+  };
+  wrap.addEventListener("pointerup", up);
+  wrap.addEventListener("pointercancel", up);
+  wrap.addEventListener("pointerleave", ()=>{ down=null; wrap.classList.remove("dragging"); });
+}
+function kchartSnapLatest(){
+  const w=document.querySelector(".kwrap-x"); if(!w) return;
+  w.scrollLeft=w.scrollWidth;
+  const g=(state.activeId && getGrid(state.activeId)) || null;
+  if(g) _kScroll[g.id]=w.scrollLeft;
 }
 
 /* ============ 导航动作 ============ */
