@@ -6246,7 +6246,7 @@ function renderKChart(kline, cond, trades){
 /* K线悬停/点按提示（单实例 HTML 浮层）：鼠标悬停任意 K 线即显示该日日期+买卖+收盘，跟随鼠标、
    移出图表即收起；手机点按同样生效（点空白处收起）。替代原逐列 SVG 提示——
    旧方案只有成交日才有 16px 感应条，鼠标跨列时提示频繁出现/消失，且白框会压住 B/S 徽章。 */
-let _kHover=null, _kHoverTip=null, _kHoverBound=false, _kPanDrag=false;
+let _kHover=null, _kHoverTip=null, _kHoverBound=false, _kPanDrag=false, _kMouseXY=null;
 function _kHoverHide(){ if(_kHoverTip){ _kHoverTip.remove(); _kHoverTip=null; } }
 function _kHoverShow(svg, clientX, clientY){
   const Hv=_kHover; if(!Hv || !Hv.kline || !Hv.kline.length) return;
@@ -6265,7 +6265,16 @@ function _kHoverShow(svg, clientX, clientY){
     const col=(t.type==="卖出")?"#B23A2E":"#2E7D5B";
     html+='<div style="color:'+col+';font-weight:700">'+(t.type==="卖出"?"卖出":"买入")+' ¥'+fmt(t.trigger,3)+(t.qty?(" · "+t.qty+"股"):"")+'</div>';
   });
-  if(b.close!=null) html+='<div class="kh-m">收盘 ¥'+fmt(b.close,3)+'</div>';
+  if(b.close!=null){
+    html+='<div class="kh-m">收盘 ¥'+fmt(b.close,3);
+    const pc=(idx>0&&Hv.kline[idx-1]&&Hv.kline[idx-1].close>0)?Hv.kline[idx-1].close:null;
+    if(pc){
+      const pct=(b.close/pc-1)*100;
+      const col=pct>0.0001?"#B23A2E":(pct<-0.0001?"#2E7D5B":"");
+      html+='<span style="margin-left:8px;'+(col?('color:'+col+';font-weight:700'):'')+'">'+(pct>=0?'+':'')+pct.toFixed(2)+'%</span>';
+    }
+    html+='</div>';
+  }
   tip.innerHTML=html;
   wrap.appendChild(tip);
   const wr=wrap.getBoundingClientRect();
@@ -6280,11 +6289,14 @@ function _kHoverShow(svg, clientX, clientY){
 function _kHoverBind(){
   if(_kHoverBound) return; _kHoverBound=true;
   document.addEventListener("mousemove", function(e){
+    _kMouseXY={x:e.clientX, y:e.clientY};
+    if(window._kPanMoved) window._kPanMoved=false;   // 拖后抑制点击的标志：click 已在 pointerup 后触发过，此后可安全复位
     const svg=e.target && e.target.closest && e.target.closest(".kwrap svg");
     if(svg && !window._kPanMoved && !_kPanDrag) _kHoverShow(svg, e.clientX, e.clientY);
     else _kHoverHide();
   });
   document.addEventListener("click", function(e){
+    _kMouseXY={x:e.clientX, y:e.clientY};
     const svg=e.target && e.target.closest && e.target.closest(".kwrap svg");
     if(svg && !window._kPanMoved && !_kPanDrag) _kHoverShow(svg, e.clientX, e.clientY);
     else _kHoverHide();
@@ -6379,6 +6391,19 @@ function bindKChart(g){
   wrap.addEventListener("pointerleave", ()=>{ down=null; _kPanDrag=false; wrap.classList.remove("dragging"); });
   /* 拖曳后的合成 click（目标不是感应列）在冒泡阶段清掉标志，避免吞掉下一次真正的点按 */
   wrap.addEventListener("click", function(){ if(window._kPanMoved) window._kPanMoved=false; });
+  /* app 自动刷新/巡检会整体重渲染视图，旧浮层随 DOM 一起被销毁（用户感知为"悬停提示消失"）。
+     若此刻鼠标仍悬停在本图上，恢复滚动位置后重建浮层——用 rAF 排到 scroll 事件派发之后，
+     否则上面 scrollLeft 恢复触发的 scroll→_kHoverHide 会把刚重建的浮层又藏掉。 */
+  if(_kMouseXY && !window._kPanMoved && !_kPanDrag){
+    (window.requestAnimationFrame||function(f){ return setTimeout(f,16); })(function(){
+      if(!_kMouseXY || window._kPanMoved || _kPanDrag) return;
+      const svg=wrap.querySelector("svg"); if(!svg) return;
+      const r=svg.getBoundingClientRect();
+      if(r.width && _kMouseXY.x>=r.left && _kMouseXY.x<=r.right && _kMouseXY.y>=r.top && _kMouseXY.y<=r.bottom){
+        _kHoverShow(svg, _kMouseXY.x, _kMouseXY.y);
+      }
+    });
+  }
 }
 function kchartSnapLatest(){
   const w=document.querySelector(".kwrap-x"); if(!w) return;
